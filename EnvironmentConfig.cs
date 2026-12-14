@@ -1,12 +1,25 @@
+using System.ComponentModel;
 using System.IO;
 using System.Text.Json;
 using System.Text.Json.Serialization;
 using System.Windows.Media;
 
-namespace AspectEnvironmentLauncher;
+namespace EnvironmentLauncher;
 
-public class EnvironmentEntry
+public class EnvironmentEntry : INotifyPropertyChanged
 {
+    public event PropertyChangedEventHandler? PropertyChanged;
+
+    // How many of this environment's tabs are loading right now. Drives the loading bar under its buttons.
+    private int _loadingCount;
+    [JsonIgnore] public bool IsLoading => _loadingCount > 0;
+
+    public void SetTabLoading(bool started)
+    {
+        _loadingCount = Math.Max(0, _loadingCount + (started ? 1 : -1));
+        PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(IsLoading)));
+    }
+
     [JsonPropertyName("name")] public string Name { get; set; } = "";
     [JsonPropertyName("url")] public string Url { get; set; } = "";
 
@@ -43,11 +56,11 @@ public class EnvironmentEntry
     private static string DefaultColor(string name)
     {
         var n = name.ToLowerInvariant();
-        if (n.Contains("dev")) return "#D0C3F1";   
-        if (n.Contains("test") || n.Contains("qa")) return "#E5F9E5";  
-        if (n.Contains("uat") || n.Contains("stag")) return "#CEEEF8"; 
-        if (n.Contains("prod") || n.Contains("live")) return "#FFD7EE";
-        return "#CDD0F8"; 
+        if (n.Contains("dev")) return "#D0C3F1";   // green
+        if (n.Contains("test") || n.Contains("qa")) return "#E5F9E5";  // amber
+        if (n.Contains("uat") || n.Contains("stag")) return "#CEEEF8"; // purple
+        if (n.Contains("prod") || n.Contains("live")) return "#FFD7EE"; // red
+        return "#607D8B"; // grey
     }
 }
 

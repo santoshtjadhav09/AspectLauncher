@@ -5,7 +5,7 @@ using System.Windows.Controls;
 using Microsoft.Web.WebView2.Core;
 using Microsoft.Web.WebView2.Wpf;
 
-namespace AspectEnvironmentLauncher;
+namespace EnvironmentLauncher;
 
 public partial class MainWindow : Window
 {
@@ -73,7 +73,7 @@ public partial class MainWindow : Window
         if (_webEnv != null) return _webEnv;
         var dataFolder = Path.Combine(
             Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
-            "AspectEnvironmentLauncher", "WebView2");
+            "EnvironmentLauncher", "WebView2");
         var options = new CoreWebView2EnvironmentOptions
         {
             // Lets work/school (Azure AD / Entra ID) logins use the Windows account automatically.
@@ -127,16 +127,68 @@ public partial class MainWindow : Window
         header.Children.Add(title);
         header.Children.Add(close);
 
-        // Coloured bar along the top of the page as well, so the environment is obvious at a glance.
+        // Loading marker in the tab header, shown while the page loads.
+        var loadingMark = new TextBlock { Text = "⏳", Foreground = env.TextBrush, Margin = new Thickness(0, 0, 6, 0), VerticalAlignment = VerticalAlignment.Center, ToolTip = "Loading…" };
+        header.Children.Insert(0, loadingMark);
+
+        // Toolbar above the page: Back, Forward, Refresh (becomes Stop while loading) and the current address.
+        Button ToolButton(string text, string tip) => new Button { Content = text, ToolTip = tip, Width = 30, Height = 26, Margin = new Thickness(2, 0, 2, 0), FontSize = 14, Cursor = System.Windows.Input.Cursors.Hand };
+        var back = ToolButton("←", "Back");
+        var forward = ToolButton("→", "Forward");
+        var refresh = ToolButton("⟳", "Refresh");
+        var address = new TextBlock { VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(8, 0, 8, 0), Foreground = System.Windows.Media.Brushes.DimGray, TextTrimming = TextTrimming.CharacterEllipsis };
+        var status = new TextBlock { VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 0, 8, 0), FontWeight = FontWeights.SemiBold };
+        var toolbar = new DockPanel { Margin = new Thickness(4), LastChildFill = true };
+        foreach (var b in new UIElement[] { back, forward, refresh }) { DockPanel.SetDock(b, Dock.Left); toolbar.Children.Add(b); }
+        DockPanel.SetDock(status, Dock.Right);
+        toolbar.Children.Add(status);
+        toolbar.Children.Add(address);
+
+        // Coloured bar along the top of the page; it turns into a moving progress bar while loading.
+        var progress = new ProgressBar { Height = 4, IsIndeterminate = true, Foreground = env.ColorBrush, Background = System.Windows.Media.Brushes.Transparent, BorderThickness = new Thickness(0) };
+
         var content = new DockPanel();
-        var bar = new Border { Height = 4, Background = env.ColorBrush };
-        DockPanel.SetDock(bar, Dock.Top);
-        content.Children.Add(bar);
+        DockPanel.SetDock(toolbar, Dock.Top);
+        DockPanel.SetDock(progress, Dock.Top);
+        content.Children.Add(toolbar);
+        content.Children.Add(progress);
         content.Children.Add(browser);
+
+        var isLoading = false;
+        void SetLoading(bool loading)
+        {
+            if (loading == isLoading) return;
+            isLoading = loading;
+            env.SetTabLoading(loading);
+            loadingMark.Visibility = loading ? Visibility.Visible : Visibility.Collapsed;
+            progress.IsIndeterminate = loading;
+            progress.Value = loading ? 0 : 100;
+            refresh.Content = loading ? "✕" : "⟳";
+            refresh.ToolTip = loading ? "Stop loading" : "Refresh";
+            status.Text = loading ? "Loading…" : "";
+            browser.Cursor = loading ? System.Windows.Input.Cursors.AppStarting : null;
+        }
+        void UpdateNavButtons()
+        {
+            back.IsEnabled = browser.CoreWebView2?.CanGoBack == true;
+            forward.IsEnabled = browser.CoreWebView2?.CanGoForward == true;
+            address.Text = browser.Source?.ToString() ?? url;
+        }
+        back.Click += (_, _) => { if (browser.CoreWebView2?.CanGoBack == true) browser.CoreWebView2.GoBack(); };
+        forward.Click += (_, _) => { if (browser.CoreWebView2?.CanGoForward == true) browser.CoreWebView2.GoForward(); };
+        refresh.Click += (_, _) =>
+        {
+            if (browser.CoreWebView2 == null) return;
+            if (isLoading) { browser.CoreWebView2.Stop(); SetLoading(false); }
+            else { SetLoading(true); browser.CoreWebView2.Reload(); }
+        };
+        back.IsEnabled = forward.IsEnabled = false;
+        address.Text = url;
+        SetLoading(true); // the browser engine takes a moment to start, so show loading straight away
 
         // The tab itself is filled with the environment colour (see the TabItem style in App.xaml).
         var tab = new TabItem { Header = header, Content = content, Tag = info, Background = env.ColorBrush };
-        close.Click += (_, _) => CloseTab(tab);
+        close.Click += (_, _) => { SetLoading(false); CloseTab(tab); };
 
         BrowserTabs.Items.Add(tab);
         BrowserTabs.SelectedItem = tab;
@@ -162,9 +214,16 @@ public partial class MainWindow : Window
                 finally { deferral.Complete(); }
             };
 
+            // Loading indicators: on when any navigation (link, button, refresh, F5) starts, off when it ends.
+            browser.CoreWebView2.NavigationStarting += (_, _) => SetLoading(true);
+            browser.CoreWebView2.SourceChanged += (_, _) => UpdateNavButtons();
+            browser.CoreWebView2.HistoryChanged += (_, _) => UpdateNavButtons();
+
             // If a page fails to load, show why instead of a blank tab.
             browser.CoreWebView2.NavigationCompleted += (_, args) =>
             {
+                SetLoading(false);
+                UpdateNavButtons();
                 if (args.IsSuccess || args.WebErrorStatus == CoreWebView2WebErrorStatus.OperationCanceled) return;
                 var failedUrl = System.Net.WebUtility.HtmlEncode(browser.Source?.ToString() ?? url);
                 browser.CoreWebView2.NavigateToString(
@@ -174,12 +233,13 @@ public partial class MainWindow : Window
             };
 
             // Popups closing themselves (common after a login popup finishes) close their tab.
-            browser.CoreWebView2.WindowCloseRequested += (_, _) => CloseTab(tab);
+            browser.CoreWebView2.WindowCloseRequested += (_, _) => { SetLoading(false); CloseTab(tab); };
 
             if (popup != null)
             {
                 popup.NewWindow = browser.CoreWebView2;
                 popup.Handled = true;
+                SetLoading(false); // the popup's own navigation will switch it back on
             }
             else
             {
@@ -191,10 +251,12 @@ public partial class MainWindow : Window
             MessageBox.Show(this,
                 "Microsoft Edge WebView2 Runtime is not installed.\nInstall it from https://go.microsoft.com/fwlink/p/?LinkId=2124703",
                 "WebView2 missing", MessageBoxButton.OK, MessageBoxImage.Error);
+            SetLoading(false);
             CloseTab(tab);
         }
         catch (Exception ex)
         {
+            SetLoading(false);
             MessageBox.Show(this, $"Could not open {url}:\n\n{ex.Message}", "Error",
                 MessageBoxButton.OK, MessageBoxImage.Error);
         }

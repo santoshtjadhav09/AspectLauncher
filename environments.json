@@ -2,19 +2,19 @@
   "environments": [
     {
       "name": "Dev",
-      "url": "https://aspect-dev.myaspect.net/"
+      "url": "https://valterra-dev.myaspect.net/"
     },
     {
       "name": "Test1",
-      "url": "https://aspect-test1.myaspect.net/"
+      "url": "https://valterra-test1.myaspect.net/"
     },
     {
       "name": "UAT",
-      "url": "https://aspect-uat.myaspect.net/"
+      "url": "https://valterra-uat.myaspect.net/"
     },
     {
       "name": "PreProd",
-      "url": "https://aspect-preprod.myaspect.net/"
+      "url": "https://valterra-preprod.myaspect.net/"
     }
   ]
 }
